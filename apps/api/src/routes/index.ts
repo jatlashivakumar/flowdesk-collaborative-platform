@@ -23,7 +23,7 @@ router.post('/workspaces', authenticate, validate(CreateWorkspaceSchema), worksp
 router.get('/workspaces', authenticate, workspace.getWorkspaces);
 router.get('/workspaces/:workspaceId', authenticate, requireMembership, workspace.getWorkspace);
 router.get('/workspaces/:workspaceId/members', authenticate, requireMembership, workspace.getMembers);
-router.post('/workspaces/:workspaceId/members', authenticate, requireMembership, requirePermission('member:invite'), validate(z.object({ email: z.string().email(), role: z.string().optional() })), workspace.inviteMember);
+router.post('/workspaces/:workspaceId/members', authenticate, requireMembership, requirePermission('member:invite'), validate(z.object({ email: z.string().email(), role: z.string().toUpperCase().pipe(z.enum(['ADMIN', 'MEMBER', 'VIEWER'])).optional() })), workspace.inviteMember);
 router.delete('/workspaces/:workspaceId/members/:memberId', authenticate, requireMembership, requirePermission('member:remove'), workspace.removeMember);
 
 // ─── Projects ─────────────────────────────────────────────────────────────────

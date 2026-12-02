@@ -76,12 +76,15 @@ export const refreshToken = asyncHandler(async (req: Request, res: Response) => 
   if (!user) throw AppError.unauthorized();
 
   // Rotate tokens
-  await prisma.refreshToken.delete({ where: { token } });
   const newAccessToken = signAccessToken({ userId: user.id, email: user.email });
   const newRefreshToken = signRefreshToken({ userId: user.id });
 
-  await prisma.refreshToken.create({
-    data: { token: newRefreshToken, userId: user.id, expiresAt: new Date(Date.now() + 7 * 86400000) },
+  await prisma.$transaction(async (tx) => {
+    const consumed = await tx.refreshToken.deleteMany({ where: { token } });
+    if (consumed.count !== 1) throw AppError.unauthorized('Refresh token already used');
+    await tx.refreshToken.create({
+      data: { token: newRefreshToken, userId: user.id, expiresAt: new Date(Date.now() + 7 * 86400000) },
+    });
   });
 
   res.cookie('refreshToken', newRefreshToken, REFRESH_COOKIE_OPTIONS);
@@ -93,7 +96,8 @@ export const logout = asyncHandler(async (req: Request, res: Response) => {
   if (token) {
     await prisma.refreshToken.deleteMany({ where: { token } }).catch(() => {});
   }
-  res.clearCookie('refreshToken');
+  const { maxAge, ...cookieOptions } = REFRESH_COOKIE_OPTIONS;
+  res.clearCookie('refreshToken', cookieOptions);
   sendSuccess(res, null, 'Logged out');
 });
 

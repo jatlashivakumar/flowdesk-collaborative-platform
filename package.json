@@ -20,6 +20,8 @@
     "db:seed": "turbo run db:seed --filter=@flowdesk/api"
   },
   "devDependencies": {
+    "eslint": "8.57.1",
+    "@typescript-eslint/parser": "^7.15.0",
     "turbo": "^2.0.6",
     "typescript": "^5.5.3"
   },

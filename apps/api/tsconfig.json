@@ -9,14 +9,9 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "resolveJsonModule": true,
-    "declaration": true,
-    "declarationMap": true,
     "sourceMap": true,
     "noUnusedLocals": false,
-    "noUnusedParameters": false,
-    "paths": {
-      "@flowdesk/shared-types": ["../../packages/shared-types/src/index.ts"]
-    }
+    "noUnusedParameters": false
   },
   "include": ["src"],
   "exclude": ["node_modules", "dist"]

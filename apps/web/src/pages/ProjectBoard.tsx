@@ -1,11 +1,10 @@
-import { useState, useRef } from 'react';
+import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragStartEvent, type DragEndEvent } from '@dnd-kit/core';
 import { api } from '@/lib/api';
-import { getSocket } from '@/lib/socket';
 import type { Task, Project, TaskStatus } from '@flowdesk/shared-types';
-import { Plus, ArrowLeft, Filter } from 'lucide-react';
+import { Plus, ArrowLeft } from 'lucide-react';
 import toast from 'react-hot-toast';
 import KanbanColumn from '@/components/kanban/KanbanColumn';
 import TaskCard from '@/components/kanban/TaskCard';
@@ -37,9 +36,21 @@ export default function ProjectBoard() {
     enabled: !!workspaceId && !!projectId,
   });
 
-  const { data: tasks = [], isLoading } = useQuery({
+  const { data: tasks = [], isLoading, isError } = useQuery({
     queryKey: ['tasks', projectId],
-    queryFn: () => api.get<{ data: Task[] }>(`/workspaces/${workspaceId}/projects/${projectId}/tasks`).then((r) => r.data.data),
+    queryFn: async ({ signal }) => {
+      const tasks: Task[] = [];
+      let cursor: string | null = null;
+      do {
+        const { data: page }: { data: { data: Task[]; nextCursor: string | null } } = await api.get(
+          `/workspaces/${workspaceId}/projects/${projectId}/tasks`,
+          { params: { limit: 100, cursor }, signal }
+        );
+        tasks.push(...page.data);
+        cursor = page.nextCursor;
+      } while (cursor);
+      return tasks;
+    },
     enabled: !!workspaceId && !!projectId,
   });
 
@@ -52,26 +63,17 @@ export default function ProjectBoard() {
     const { active, over } = e;
     if (!over) return;
     const task = tasks.find((t) => t.id === active.id);
-    const newStatus = over.id as TaskStatus;
+    const newStatus = tasks.find((t) => t.id === over.id)?.status ?? over.id as TaskStatus;
     if (!task || task.status === newStatus || !STATUSES.find((s) => s.key === newStatus)) return;
 
-    qc.setQueryData<Task[]>(['tasks', projectId], (prev = []) =>
-      prev.map((t) => t.id === task.id ? { ...t, status: newStatus } : t)
-    );
-
     try {
-      getSocket().emit('task:move', { taskId: task.id, toStatus: newStatus, toIndex: 0 });
-    } catch {
-      try {
-        await api.patch(`/workspaces/${workspaceId}/projects/${projectId}/tasks/${task.id}`, {
-          status: newStatus, expectedVersion: task.version,
-        });
-      } catch (err: any) {
-        if (err.response?.data?.code === 'VERSION_CONFLICT') {
-          toast.error('Conflict — someone else updated this task.');
-        }
-        qc.invalidateQueries({ queryKey: ['tasks', projectId] });
-      }
+      await api.patch(`/workspaces/${workspaceId}/projects/${projectId}/tasks/${task.id}`, {
+        status: newStatus, expectedVersion: task.version,
+      });
+    } catch (err: any) {
+      toast.error(err.response?.data?.message ?? 'Could not move task');
+    } finally {
+      void qc.invalidateQueries({ queryKey: ['tasks', projectId] });
     }
   }
 
@@ -102,8 +104,10 @@ export default function ProjectBoard() {
 
       {isLoading ? (
         <div className="flex-1 flex items-center justify-center text-gray-400">Loading board…</div>
+      ) : isError ? (
+        <div role="alert" className="flex-1 flex items-center justify-center text-gray-500">Could not load tasks.</div>
       ) : (
-        <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
+        <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd} onDragCancel={() => setActiveTask(null)}>
           <div className="flex-1 overflow-x-auto overflow-y-hidden">
             <div className="flex h-full gap-3 p-4 min-w-max">
               {STATUSES.map((col) => (

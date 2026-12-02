@@ -124,13 +124,15 @@ Configure the required environment variables in:
 
 ```text
 apps/api/.env
+
 ```
 
 Then run:
 
 ```bash
-make db-migrate
-make db-seed
+pnpm --filter @flowdesk/api db:generate
+pnpm db:migrate
+pnpm db:seed
 ```
 
 ### Development
@@ -143,12 +145,9 @@ The application runs the frontend and backend development services.
 
 ### Docker
 
-```bash
-cp apps/api/.env.example apps/api/.env
-make docker-up
-```
+Use `docker compose -f docker-compose.dev.yml up -d` to start PostgreSQL and Redis for local development.
 
-Docker Compose starts the required application services for local development.
+For the full stack, set `JWT_SECRET` and `JWT_REFRESH_SECRET` in a root `.env` file. Use distinct random values of at least 32 characters. Run `docker compose up -d --build` and open `http://localhost`. For hosted deployments, set `CLIENT_URL` to the public HTTPS origin.
 
 ---
 
@@ -197,7 +196,7 @@ FlowDesk currently includes:
 - Docker and Nginx infrastructure
 - GitHub Actions CI/CD
 
-AWS S3 upload support is wired into the application and requires valid AWS credentials to use.
+The API contains an S3 presigning service. Upload routes and the frontend upload flow are still pending.
 
 
 ---

@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Outlet, useParams, useNavigate, NavLink } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
-import { getSocket } from '@/lib/socket';
+import { connectSocket } from '@/lib/socket';
 import type { Workspace, Project, Task } from '@flowdesk/shared-types';
 import { LayoutGrid, Users, Settings, LogOut, ChevronDown, Bell, Zap, Plus } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -12,10 +12,9 @@ import toast from 'react-hot-toast';
 export default function WorkspaceLayout() {
   const { workspaceId } = useParams<{ workspaceId: string }>();
   const navigate = useNavigate();
-  const { logout, user } = useAuthStore();
+  const { logout, user, accessToken } = useAuthStore();
   const qc = useQueryClient();
   const [notifCount, setNotifCount] = useState(0);
-  const joinedRef = useRef(false);
   const { setCurrentWorkspace } = useWorkspaceStore();
 
   const { data: workspace } = useQuery({
@@ -35,38 +34,40 @@ export default function WorkspaceLayout() {
   }, [workspace, setCurrentWorkspace]);
 
   useEffect(() => {
-    if (!workspaceId || joinedRef.current) return;
-    try {
-      const socket = getSocket();
+    if (!workspaceId || !accessToken) return;
+    const socket = connectSocket(accessToken);
+    const join = () => {
       socket.emit('room:join', workspaceId);
-      joinedRef.current = true;
+      void qc.invalidateQueries({ queryKey: ['tasks'] });
+    };
+    const onTaskCreated = (task: Task) => {
+      void qc.invalidateQueries({ queryKey: ['tasks', task.projectId] });
+    };
+    const onTaskUpdated = onTaskCreated;
+    const onTaskDeleted = ({ projectId }: { projectId: string }) => {
+      void qc.invalidateQueries({ queryKey: ['tasks', projectId] });
+    };
+    const onNotification = ({ message }: { message: string }) => {
+      setNotifCount((count) => count + 1);
+      toast(message, { icon: '??' });
+    };
 
-      socket.on('task:created', (task: Task) => {
-        qc.invalidateQueries({ queryKey: ['tasks'] });
-      });
-      socket.on('task:updated', (task: Task) => {
-        qc.setQueryData<Task[]>(['tasks', task.projectId], (prev = []) =>
-          prev.map((t) => (t.id === task.id ? task : t))
-        );
-      });
-      socket.on('task:deleted', ({ taskId, projectId }) => {
-        qc.setQueryData<Task[]>(['tasks', projectId], (prev = []) => prev.filter((t) => t.id !== taskId));
-      });
-      socket.on('notification:new', (n) => {
-        setNotifCount((c) => c + 1);
-        toast(n.message, { icon: '🔔' });
-      });
+    socket.on('connect', join);
+    socket.on('task:created', onTaskCreated);
+    socket.on('task:updated', onTaskUpdated);
+    socket.on('task:deleted', onTaskDeleted);
+    socket.on('notification:new', onNotification);
+    if (socket.connected) join();
 
-      return () => {
-        socket.emit('room:leave', workspaceId);
-        socket.off('task:created');
-        socket.off('task:updated');
-        socket.off('task:deleted');
-        socket.off('notification:new');
-        joinedRef.current = false;
-      };
-    } catch { /* socket not ready */ }
-  }, [workspaceId, qc]);
+    return () => {
+      if (socket.connected) socket.emit('room:leave', workspaceId);
+      socket.off('connect', join);
+      socket.off('task:created', onTaskCreated);
+      socket.off('task:updated', onTaskUpdated);
+      socket.off('task:deleted', onTaskDeleted);
+      socket.off('notification:new', onNotification);
+    };
+  }, [workspaceId, accessToken, qc]);
 
   function handleLogout() {
     api.post('/auth/logout').finally(() => { logout(); navigate('/login'); });

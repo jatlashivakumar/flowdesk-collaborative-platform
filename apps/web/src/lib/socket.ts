@@ -4,13 +4,13 @@ import type { ClientToServerEvents, ServerToClientEvents } from '@flowdesk/share
 type TypedSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 let socket: TypedSocket | null = null;
 
-export function getSocket(): TypedSocket {
-  if (!socket) throw new Error('Socket not connected');
-  return socket;
-}
-
 export function connectSocket(token: string): TypedSocket {
-  if (socket?.connected) return socket;
+  if (socket) {
+    const previousToken = typeof socket.auth === 'object' ? socket.auth.token : undefined;
+    socket.auth = { token };
+    if (!socket.active || (previousToken !== token && !socket.connected)) socket.disconnect().connect();
+    return socket;
+  }
   socket = io(window.location.origin, {
     auth: { token },
     transports: ['websocket'],

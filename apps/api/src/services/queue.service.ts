@@ -1,4 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { Queue, Worker, Job } from 'bullmq';
+import type { Server } from 'socket.io';
+import type { ClientToServerEvents, ServerToClientEvents } from '@flowdesk/shared-types';
 import { redisForBull } from '../config/redis';
 import { prisma } from '../config/db';
 import { emailService } from './email.service';
@@ -13,6 +16,7 @@ export interface NotificationJob {
   workspaceId: string;
   message: string;
   resourceId?: string;
+  projectId?: string;
   emailTo?: string;
   emailPayload?: Record<string, string>;
 }
@@ -20,7 +24,7 @@ export interface NotificationJob {
 // ─── Queues ──────────────────────────────────────────────────────────────────
 
 export const notificationQueue = new Queue<NotificationJob>('notifications', {
-  connection: redisForBull,
+  connection: { url: env.REDIS_URL, maxRetriesPerRequest: 1, enableOfflineQueue: false },
   defaultJobOptions: {
     attempts: 3,
     backoff: { type: 'exponential', delay: 2000 },
@@ -29,19 +33,25 @@ export const notificationQueue = new Queue<NotificationJob>('notifications', {
   },
 });
 
+notificationQueue.on('error', (error) => logger.error('[Queue] Producer error', { error }));
+
 // ─── Worker ──────────────────────────────────────────────────────────────────
 
 let notificationWorker: Worker | null = null;
 
-export function startWorkers(io: any) {
+export function startWorkers(io: Server<ClientToServerEvents, ServerToClientEvents>) {
   notificationWorker = new Worker<NotificationJob>(
     'notifications',
     async (job: Job<NotificationJob>) => {
-      const { type, userId, workspaceId, message, resourceId, emailTo, emailPayload } = job.data;
+      const { type, userId, workspaceId, message, resourceId, projectId, emailTo, emailPayload } = job.data;
 
       // 1. Persist to DB
-      const notification = await prisma.notification.create({
-        data: {
+      const id = `notification-${job.id}`;
+      const notification = await prisma.notification.upsert({
+        where: { id },
+        update: {},
+        create: {
+          id,
           userId,
           workspaceId,
           type: type.toUpperCase() as any,
@@ -67,7 +77,7 @@ export function startWorkers(io: any) {
             emailTo,
             emailPayload.assigneeName,
             emailPayload.taskTitle,
-            `${env.CLIENT_URL}/tasks/${resourceId}`
+            projectId ? new URL(`/w/${workspaceId}/projects/${projectId}`, env.CLIENT_URL).href : env.CLIENT_URL
           );
         } else if (type === 'member_invited') {
           await emailService.sendInvite(
@@ -87,10 +97,21 @@ export function startWorkers(io: any) {
   notificationWorker.on('failed', (job, err) => {
     logger.error(`[Queue] Job ${job?.id} failed:`, err);
   });
+  notificationWorker.on('error', (error) => logger.error('[Queue] Worker error', { error }));
 
   logger.info('✅ BullMQ workers started');
 }
 
 export async function enqueueNotification(data: NotificationJob) {
-  await notificationQueue.add('notify', data, { priority: 1 });
+  try {
+    await notificationQueue.add('notify', data, { priority: 1, jobId: randomUUID() });
+  } catch (error) {
+    logger.error('[Queue] Could not enqueue notification', { error, type: data.type, userId: data.userId });
+  }
+}
+
+export async function stopWorkers() {
+  await notificationWorker?.close();
+  await notificationQueue.close();
+  await redisForBull.quit();
 }

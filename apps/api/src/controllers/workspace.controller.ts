@@ -119,5 +119,6 @@ export const removeMember = asyncHandler(async (req: AuthRequest, res: Response)
   if (!member || member.workspaceId !== workspaceId) throw AppError.notFound('Member not found');
   if (member.role === 'OWNER') throw AppError.forbidden('Cannot remove the workspace owner');
   await prisma.workspaceMember.delete({ where: { id: memberId } });
+  req.app.get('io')?.in(`user:${member.userId}`).socketsLeave(workspaceId);
   sendSuccess(res, null, 'Member removed');
 });
